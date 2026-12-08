@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111111">
+<title>MaxVibe</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%;
+    background: #111; color: #fff;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main {
+    min-height: 100%;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 28px; padding: 24px; text-align: center;
+  }
+  h1 { margin: 0; font-size: 2.4rem; letter-spacing: .02em; }
+  #btn {
+    width: 240px; height: 240px; border-radius: 50%;
+    border: none; cursor: pointer;
+    font-size: 2.6rem; font-weight: 900; color: #fff;
+    background: #1db954;
+    box-shadow: 0 10px 40px rgba(29,185,84,.35);
+    transition: transform .1s, background .2s, box-shadow .2s;
+  }
+  #btn:active { transform: scale(.96); }
+  #btn.on {
+    background: #e53935;
+    box-shadow: 0 10px 40px rgba(229,57,53,.45);
+    animation: shake .12s infinite;
+  }
+  @keyframes shake {
+    0% { transform: translate(0,0); }
+    25% { transform: translate(-2px,1px); }
+    50% { transform: translate(2px,-1px); }
+    75% { transform: translate(-1px,-2px); }
+    100% { transform: translate(0,0); }
+  }
+  .modes { display: flex; gap: 10px; }
+  .modes button {
+    padding: 10px 16px; border-radius: 999px;
+    border: 2px solid #444; background: transparent; color: #ccc;
+    font-size: 1rem; font-weight: 600;
+  }
+  .modes button.active { border-color: #fff; color: #fff; background: #222; }
+  #status { min-height: 1.4em; color: #aaa; font-size: .95rem; max-width: 340px; }
+  #warn { display: none; color: #ffb74d; max-width: 340px; line-height: 1.4; }
+</style>
+</head>
+<body>
+<main>
+  <h1>MaxVibe</h1>
+
+  <button id="btn" type="button">START</button>
+
+  <div class="modes" id="modes">
+    <button type="button" data-mode="dauer" class="active">Dauer</button>
+    <button type="button" data-mode="puls">Puls</button>
+    <button type="button" data-mode="welle">Welle</button>
+  </div>
+
+  <div id="status">Tippen zum Starten</div>
+  <div id="warn"></div>
+</main>
+
+<script>
+(() => {
+  const btn = document.getElementById('btn');
+  const statusEl = document.getElementById('status');
+  const warnEl = document.getElementById('warn');
+  const modeButtons = document.querySelectorAll('#modes button');
+
+  const supported = 'vibrate' in navigator;
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+                (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  if (!supported || isIOS) {
+    warnEl.style.display = 'block';
+    warnEl.textContent = isIOS
+      ? 'iPhone/iPad: Apple erlaubt Websites keine Vibration. Bitte auf einem Android-Handy mit Chrome öffnen.'
+      : 'Dieser Browser unterstützt keine Vibration. Bitte Chrome auf Android benutzen.';
+  }
+
+  // Chrome begrenzt einen einzelnen Vibrationsbefehl auf ca. 10 Sekunden.
+  // Deshalb wird kurz vor Ablauf immer wieder neu gestartet -> durchgehend.
+  const MODES = {
+    dauer: { pattern: [10000], repeatMs: 9000 },
+    puls:  { pattern: [400, 120, 400, 120, 400, 120, 400, 120, 400, 120,
+                       400, 120, 400, 120, 400, 120, 400, 120, 400, 120], repeatMs: 5200 },
+    welle: { pattern: [1500, 150, 800, 150, 300, 150, 800, 150,
+                       1500, 150, 800, 150, 300, 150, 800, 150], repeatMs: 7800 }
+  };
+
+  let mode = 'dauer';
+  let running = false;
+  let timer = null;
+  let wakeLock = null;
+
+  function fire() {
+    navigator.vibrate(MODES[mode].pattern);
+  }
+
+  async function keepScreenOn() {
+    try {
+      if ('wakeLock' in navigator) {
+        wakeLock = await navigator.wakeLock.request('screen');
+      }
+    } catch (e) { /* nicht schlimm */ }
+  }
+
+  function releaseScreen() {
+    try { wakeLock && wakeLock.release(); } catch (e) {}
+    wakeLock = null;
+  }
+
+  function start() {
+    if (!supported) return;
+    running = true;
+    fire();
+    clearInterval(timer);
+    timer = setInterval(fire, MODES[mode].repeatMs);
+    keepScreenOn();
+    btn.textContent = 'STOP';
+    btn.classList.add('on');
+    statusEl.textContent = 'Läuft … Bildschirm anlassen, Seite offen lassen.';
+  }
+
+  function stop() {
+    running = false;
+    clearInterval(timer);
+    timer = null;
+    if (supported) navigator.vibrate(0);
+    releaseScreen();
+    btn.textContent = 'START';
+    btn.classList.remove('on');
+    statusEl.textContent = 'Gestoppt';
+  }
+
+  btn.addEventListener('click', () => (running ? stop() : start()));
+
+  modeButtons.forEach(b => b.addEventListener('click', () => {
+    modeButtons.forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    mode = b.dataset.mode;
+    if (running) start(); // mit neuem Modus sofort weiter
+  }));
+
+  // Wenn man die Seite verlässt, stoppt Android die Vibration ohnehin.
+  // Beim Zurückkommen läuft sie automatisch weiter, falls sie an war.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && running) {
+      fire();
+      keepScreenOn();
+    }
+  });
+})();
+</script>
+</body>
+</html>
